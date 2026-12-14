@@ -10,7 +10,7 @@ top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if top not in sys.path:
     sys.path.append(top)
 
-import parseq.core.singletons as csi
+import parseq.core.singletons as csi  # analysis:ignore
 
 
 def main(projectFile=None, withTestData=True, withGUI=True, theme=None):
@@ -28,6 +28,8 @@ def main(projectFile=None, withTestData=True, withGUI=True, theme=None):
         for node in list(csi.nodes.values())[0:3]:
             # node.includeFilters = ['*.h5', '*.dat', '*.fio']
             node.includeFilters = ['*.dat', '*.txt', '*.fio']
+            node.excludeFilters = ['*.h5']
+
         from silx.gui import qt
         from parseq.gui.mainWindow import MainWindowParSeq, setPalette
         qtArgs = ["--disable-gpu"]  # has to be set for morph-browser users
