@@ -3,7 +3,9 @@
 Version history
 ---------------
 
-Current GitHub code (modified 21 Jul 2026):
+Current GitHub code (modified 14 Dec 2026):
+    - Add deconvolution to mu.
+    - Enable darke theme.
     - Enable extra pins for pre- and post-edge XANES background polynomials.
     - Add MCR-ALS in-situ reduction example on a series of CeL3-XANES spectra.
 
