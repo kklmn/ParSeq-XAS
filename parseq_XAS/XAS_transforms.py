@@ -43,8 +43,7 @@ from numpy.polynomial import Polynomial as P
 
 from functools import partial
 from scipy.optimize import curve_fit, root
-from scipy.signal import butter, sosfiltfilt
-from scipy.ndimage import map_coordinates
+# from scipy.ndimage import map_coordinates
 from scipy.interpolate import (CubicSpline, LSQUnivariateSpline, interp1d,
                                make_lsq_spline)
 from skimage.transform import warp
@@ -518,7 +517,8 @@ class MakeChi(ctr.Transform):
     name = 'make chi'
     ref = "nogui.html#make-exafs-function-k"
     defaultParams = dict(
-        # deconvNeeded=False, deconvKernel=None, deconvReg=0,
+        deconvNeeded=False, deconvKernel='gau(e, 0, 1.0)', deconvReg=0.022,
+        deconvRes=dict(),
         e0Smooth=True, e0SmoothN=6, e0Where=[0.02, 0.7], e0Method=2, e0=None,
         preedgeWhere=[0.03, 0.53], preedgeExps=[-3, 0], preedgePinPoint=0,
         postedgeWhere=[40, 400], postedgeExps=[-2, -1], postedgePinPoint=0,
@@ -550,7 +550,8 @@ class MakeChi(ctr.Transform):
         noiseLevel=None,
         )
     dontSaveParamsWhenUnused = {  # paramName: paramSwitch
-        # 'deconvKernel': 'deconvNeeded', 'deconvReg': 'deconvNeeded',
+        'deconvKernel': 'deconvNeeded', 'deconvReg': 'deconvNeeded',
+        'deconvRes': 'deconvNeeded',
         'rebinRegions': 'rebinNeeded',
         'selfAbsorptionCorrectionDict': 'selfAbsorptionCorrectionNeeded',
         'pinholeCorrectionDict': 'pinholeCorrectionNeeded'}
@@ -947,6 +948,8 @@ class MakeChi(ctr.Transform):
     def run_main(cls, data):
         dtparams = data.transformParams
 
+        # from ..utils.math import gau, lor  # analysis:ignore
+
         if hasattr(data, 'eraw'):  # may be absent in data combinations
             data.e = np.array(data.eraw)
         else:
@@ -957,7 +960,6 @@ class MakeChi(ctr.Transform):
             return False
         if hasattr(data, 'muraw'):  # may be absent in data combinations
             data.mu = np.array(data.muraw)
-
         if hasattr(data, 'eref'):  # may be absent in data combinations
             if data.eref is not None:
                 data.erefrb = np.array(data.eref)
@@ -991,6 +993,16 @@ class MakeChi(ctr.Transform):
         if dtparams['rebinNeeded']:
             cls.rebin(data, data.e0)
             data.e0 = cls.get_e0(data)
+        else:
+            dtparams['deconvNeeded'] = False
+
+        if dtparams['deconvNeeded']:
+            dec = cls.deconvolution(data)
+            if dec is not None:
+                data.mu = np.array(dec[0])
+                data.mudecdelta = np.array(dec[1])
+                data.muconvdec = np.array(dec[2])
+                dtparams['deconvRes'] = dict(dec[3])
 
         data.pre_edge, pre_e0 = cls.get_pre(data)
 
@@ -1169,10 +1181,8 @@ class MakeChi(ctr.Transform):
         chie = (mu_ - mu0_) / (mu0_ - pre)
         chik = np.interp(k, kexp, chie) * k**kw
         if dtparams is not None and dtparams['denoiseNeeded']:
-            sos = butter(dtparams['denoiseOrder'],
-                         dtparams['denoiseFrequency']*k[-1],
-                         fs=len(k), output='sos')  # Butterworth
-            d = sosfiltfilt(sos, chik)
+            d = uma.denoise_butter(k, chik, dtparams['denoiseOrder'],
+                                   dtparams['denoiseFrequency']*k[-1])
             dtparams['noiseLevel'] = (((chik-d)**2).sum() / (d**2).sum())**0.5
             chik = d
         return chik
@@ -1193,6 +1203,25 @@ class MakeChi(ctr.Transform):
         # res = np.concatenate((ft.real[wherer]**2, ft.imag[wherer]**2))
         res = np.abs(ft[wherer])**4
         return res
+
+    @classmethod
+    @logger(minLevel=20, attrs=[(0, 'name')])
+    def deconvolution(cls, data):
+        dtparams = data.transformParams
+        formula = dtparams['deconvKernel']
+        alpha = dtparams['deconvReg']
+        x, y = data.e, data.mu
+        res = None
+        try:
+            res = uma.deconvolution(x, y, formula, alpha)
+        except Exception as err:
+            print('Error in deconvolution:\n', err)
+        if res is None:
+            return
+        else:
+            deconvDict = dict(R=res['convdecR'], xi1=res['xi1'],
+                              xi2=res['xi2'], xi3=res['xi3'])
+            return res['dec'], res['delta'], res['convdec'], deconvDict
 
 
 class MakeFT(ctr.Transform):

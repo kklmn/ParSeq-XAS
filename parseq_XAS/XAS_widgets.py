@@ -48,6 +48,7 @@ from parseq.gui.dataRebin import DataRebinWidget
 from parseq.gui.roi import (AutoRangeWidget, SplitRangeWidget, RoiWidget,
                             PointRoiWidget)
 import parseq.gui.gcommons as gco
+from parseq.gui.gdeconvolution import DeconvolutionGroupBox
 try:
     from parseq.gui.glitches import GlitchPanel, clearGlitches, \
         replotGlitches, replotGlitchesConverted
@@ -911,7 +912,8 @@ class MuWidget(PropWidget):
         'ystep': 0.2}
 
     extraLines = ('pre_edge', 'post_edge', 'mu0', 'mu0eknots',
-                  'mu0eknots.varied', 'mu0prior', 'e0', 'mu_der')
+                  'mu0eknots.varied', 'mu0prior', 'e0', 'mu_der',
+                  'muconvdec', 'mudecdelta-', 'mudecdelta+')
     plotParams = {
         'pre_edge': {'linewidth': 1.0, 'linestyle': '-.'},
         'post_edge':  {'linewidth': 1.0, 'linestyle': '--'},
@@ -920,6 +922,7 @@ class MuWidget(PropWidget):
         'mu0prior': {'linewidth': 0.75, 'linestyle': ':'},
         'e0': {'linewidth': 0.5, 'linestyle': '-'},
         'mu_der': {'linewidth': 1.0, 'linestyle': '-', 'yaxis': 'right'},
+        'muconvdec': {'linewidth': 3.0, 'linestyle': '-', 'dim': '88'},
     }
     cursorLabels = ['E', 'k', u'µd']
 
@@ -943,41 +946,6 @@ class MuWidget(PropWidget):
         layoutDM.addWidget(self.checkBoxDerivativeRef)
         layoutDM.addStretch()
         layout.addLayout(layoutDM)
-
-        # postpone the implementation:
-        # decPanel = qt.QGroupBox(self)
-        # decPanel.setFlat(False)
-        # decPanel.setStyleSheet('QGroupBox[flat="false"] {font-weight: bold;}')
-        # decPanel.setTitle('deconvolution')
-        # decPanel.setCheckable(True)
-        # self.registerPropWidget(decPanel, decPanel.title(),
-        #                         'deconvNeeded', transformNames='make chi')
-        # layoutDec = qt.QHBoxLayout()
-        # labelKernel = qt.QLabel('kernel')
-        # self.editKernel = qt.QLineEdit()
-        # self.editKernel.setMinimumWidth(90)
-        # self.editKernel.setSizePolicy(
-        #     qt.QSizePolicy.Ignored, qt.QSizePolicy.Fixed)
-        # self.registerPropWidget(
-        #     (labelKernel, self.editKernel), 'deconvolution kernel',
-        #     'deconvKernel', transformNames='make chi')
-        # labelReg = qt.QLabel('regularizer')
-        # self.editReg = qt.QLineEdit()
-        # self.editReg.setMinimumWidth(30)
-        # self.editReg.setSizePolicy(
-        #     qt.QSizePolicy.Ignored, qt.QSizePolicy.Fixed)
-        # self.registerPropWidget(
-        #     (labelReg, self.editReg), 'deconvolution regularizer',
-        #     'deconvReg', transformNames='make chi')
-        # decPanel.setLayout(layoutDec)
-        # decStart = qt.QPushButton('Run')
-        # decStart.setFixedWidth(40)
-        # layoutDec.addWidget(labelKernel)
-        # layoutDec.addWidget(self.editKernel, 2)
-        # layoutDec.addWidget(labelReg)
-        # layoutDec.addWidget(self.editReg, 1)
-        # layoutDec.addWidget(decStart, 0)
-        # layout.addWidget(decPanel)
 
         e0Panel = qt.QGroupBox(self)
         e0Panel.setFlat(False)
@@ -1109,6 +1077,34 @@ class MuWidget(PropWidget):
 
         e0Panel.setLayout(layoutE)
         layout.addWidget(e0Panel)
+
+        decPanel = DeconvolutionGroupBox(self)
+        tt = ('Deconvolution operation can be expensive.\n'
+              'It is therefore enabled only when rebinning is active '
+              '(in make χ widget).\n'
+              'Do not apply it to many spectra simultaneously!')
+        decPanel.setToolTip(tt)
+        decPanel.setFlat(False)
+        decPanel.setStyleSheet('QGroupBox[flat="false"] {font-weight: bold;}')
+        self.registerPropWidget(decPanel, decPanel.title(),
+                                'deconvNeeded', transformNames='make chi')
+        self.registerPropWidget(
+            (decPanel.labelKernel, decPanel.editKernel),
+            'deconvolution kernel', 'deconvKernel', transformNames='make chi')
+        self.registerPropWidget(
+            (decPanel.labelReg, decPanel.editReg), 'deconvolution regularizer',
+            'deconvReg', convertType=float, textFormat='.4g',
+            transformNames='make chi')
+        self.registerStatusLabel(decPanel.R, 'deconvRes.R',
+                                 textFormat='<i>R</i>=@.2g', ignoreErrors=True)
+        self.registerStatusLabel(decPanel.xi1, 'deconvRes.xi1',
+                                 textFormat='ξ₁=@.2g', ignoreErrors=True)
+        self.registerStatusLabel(decPanel.xi2, 'deconvRes.xi2',
+                                 textFormat='ξ₂=@.2f', ignoreErrors=True)
+        self.registerStatusLabel(decPanel.xi3, 'deconvRes.xi3',
+                                 textFormat='ξ₃=@.2g', ignoreErrors=True)
+        self.decPanel = decPanel
+        layout.addWidget(decPanel)
 
         preedgePanel = qt.QGroupBox(self)
         preedgePanel.setFlat(False)
@@ -1699,6 +1695,79 @@ class MuWidget(PropWidget):
                     plot.setGraphYLabel(label="$µd'$", axis='right')
             else:
                 plot.remove(legend, kind='curve')
+
+            legend = '{0}.muconvdec'.format(data.alias)
+            if hasattr(data, 'muconvdec'):
+                pe = data.muconvdec - data.pre_edge if \
+                    self.properties['subtract_preedge'] else \
+                    np.array(data.muconvdec)
+                if self.properties['normalize']:
+                    if self.properties['flatten']:
+                        pe /= data.post_edge - data.pre_edge
+                    else:
+                        pe /= data.edge_step
+                curve = plot.getCurve(legend)
+                if curve is None:
+                    plotParams = self.plotParams['muconvdec']
+                    dim = plotParams.pop('dim', '88')
+                    colorName = qt.QColor(data.color).name() + dim
+                    plot.addCurve(
+                        data.e, pe+dy, **plotParams,
+                        color=colorName, z=-10, legend=legend, resetzoom=False)
+                else:
+                    curve.setData(data.e, pe+dy)
+                    curve.setZValue(-5)
+            else:
+                plot.remove(legend, kind='curve')
+
+            legendm = '{0}.mudecdelta-'.format(data.alias)
+            legendp = '{0}.mudecdelta+'.format(data.alias)
+            if hasattr(data, 'mudecdelta'):
+                pe = data.mu - data.pre_edge if \
+                    self.properties['subtract_preedge'] else \
+                    np.array(data.mu)
+                pem = (data.mu-data.mudecdelta) - data.pre_edge if \
+                    self.properties['subtract_preedge'] else \
+                    data.mu-data.mudecdelta
+                pep = (data.mu+data.mudecdelta) - data.pre_edge if \
+                    self.properties['subtract_preedge'] else \
+                    data.mu+data.mudecdelta
+                if self.properties['normalize']:
+                    if self.properties['flatten']:
+                        pe /= data.post_edge - data.pre_edge
+                        pem /= data.post_edge - data.pre_edge
+                        pep /= data.post_edge - data.pre_edge
+                    else:
+                        pe /= data.edge_step
+                        pem /= data.edge_step
+                        pep /= data.edge_step
+                curve = plot.getCurve(legendm)
+                if curve is None:
+                    plotParams = {'linewidth': 0, 'linestyle': '-'}
+                    colorName = qt.QColor(data.color).name() + '33'
+                    plot.addCurve(
+                        data.e, pem+dy, **plotParams,
+                        fill=True, baseline=pe+dy,
+                        color=colorName, z=-9, legend=legendm, resetzoom=False)
+                else:
+                    curve.setData(data.e, pem+dy)
+                    curve._setBaseline(baseline=pe+dy)
+                    curve.setZValue(-9)
+                curve = plot.getCurve(legendp)
+                if curve is None:
+                    plotParams = {'linewidth': 0, 'linestyle': '-'}
+                    colorName = qt.QColor(data.color).name() + '33'
+                    plot.addCurve(
+                        data.e, pep+dy, **plotParams,
+                        fill=True, baseline=pe+dy,
+                        color=colorName, z=-9, legend=legendp, resetzoom=False)
+                else:
+                    curve.setData(data.e, pep+dy)
+                    curve._setBaseline(baseline=pe+dy)
+                    curve.setZValue(-9)
+            else:
+                plot.remove(legendm, kind='curve')
+                plot.remove(legendp, kind='curve')
 
     def extraPlotTransform(self, dataItem, xName, x, yName, y):
         if yName == 'mu':
@@ -2336,6 +2405,16 @@ class ChiWidget(PropWidget):
         self.regionsWidget.setBinNumbers(0, dtparams['nbinOriginal'])
         self.regionsWidget.setBinNumbers(1, dtparams['nbinNew'])
         self.regionsWidget.setBinNumbers(2, dtparams['binDistrNew'])
+
+        allRebinned = False
+        for item in csi.selectedItems:
+            dtparams = item.transformParams
+            if not dtparams['rebinNeeded']:
+                break
+        else:
+            allRebinned = True
+        muWidget = csi.nodes[u'µd'].widget.transformWidgets[0]
+        muWidget.decPanel.setEnabled(allRebinned)
 
     def extraSetUIFromData(self):
         if len(csi.selectedItems) == 0:
